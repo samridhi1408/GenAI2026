@@ -63,3 +63,20 @@ Verify the compressed file is 82,303,585 bytes and its SHA-256 is `5cc25b8ff8ff5
 New preparations use format 3, checkpoints version 4 and results schema 3. Registered evaluator evidence binds reference-fix IDs, raw step labels, calibration state and budget to the cohort fingerprint. Finalization checks these against matches, both step assessments, observed turns, budget transitions and termination. Each mode reports overall and per-split counts of known true, known false and unknown calibration flags and present, known-empty and unknown step references. Missing and explicit null both mean unknown. The corrected step denominator counts known eligible tasks; inspect metadata coverage alongside it.
 
 Historical all-task accuracy includes failures as misses. The original symptom-filtered metric includes unknown calibration in its historical denominator, and historical step accuracy uses only non-null historical verdicts. Failure-aware metrics and the strict step assessment remain separately named. The strict matcher preserves step/substep and dotted distinctions. Range, compound and descriptive reference labels can leave comparisons unresolved; no range expansion or new accuracy definition is approved. Read existing finalized runs under their recorded schemas and retain their provenance limits. Prepare a fresh run for this version of execution.
+
+## Unreviewed runs
+
+The conditions above apply to the managed pathway. For exploratory results before those reviews are done, `evaluate --unreviewed` sends a cohort straight to the named models:
+
+```sh
+python -m bioloopbench.entrytasks.evaluate --unreviewed --run generated/entry5k \
+    --model openrouter:<solver id> --judge openrouter:<judge id> --gatekeeper openrouter:<gatekeeper id> \
+    --split test --max-cost-usd 50
+```
+
+- It skips the deployment registry, the reviewed-input registry and the live `ask` hold. Any provider in `bioloopbench/taskgen/llm.py` works, including OpenRouter and OpenAI-compatible local servers (`openai:<model>` with `OPENAI_BASE_URL`).
+- It uses the same cohort validation and the same derived protocol views as a managed run, and accepts `--task-ids`, `--split`, `--limit`, `--modes`, `--workers` and `--output-root`.
+- `--max-cost-usd` is required. Only providers that report cost (OpenRouter) count towards it.
+- Results go to `<dataset>-evaluations/unreviewed/<model>/`: one file per mode, `cohort.json`, `summary.json` and a reply cache. Repeating the command resumes from the cache. Nothing is written into the dataset.
+- Every summary carries `"unreviewed": true`. There is no spending ledger, checkpoint verification or completion manifest. Do not report these numbers as registered results.
+- Name `--judge` and `--gatekeeper` explicitly: the archived dataset config names Gemini models whose key has expired. Keep the same judge and gatekeeper across the solvers being compared.
