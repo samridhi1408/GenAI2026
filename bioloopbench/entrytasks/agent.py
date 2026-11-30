@@ -15,7 +15,7 @@ import json
 
 from ..taskgen.llm import LLMError, chat_json
 from . import prompts
-from .env import AskEnvironment
+from .env import _EpisodeEnvironment
 
 MODES = ("ask", "full_protocol", "symptom_only")
 MAX_FIXES = 3
@@ -46,24 +46,35 @@ def _check_turn(r, can_ask):
             for i, f in enumerate(fixes, 1) if len(f.split()) > MAX_FIX_WORDS]
 
 
-def run_episode(task, protocol, agent_model, gatekeeper_model, *, mode="ask", sample=0, facts_dir=None):
+def run_episode(task, protocol, agent_model, gatekeeper_model, **kwargs):
+    """Offline entry point. Provider-backed benchmark episodes require managed execution."""
+    if not agent_model.startswith("mock:") or (kwargs.get("mode", "ask") == "ask"
+                                               and not gatekeeper_model.startswith("mock:")):
+        raise ValueError("Use managed execution for provider-backed episodes")
+    return _run_episode(task, protocol, agent_model, gatekeeper_model, **kwargs)
+
+
+def _run_episode(task, protocol, agent_model, gatekeeper_model, *, mode="ask", sample=0, facts_dir=None,
+                ask_json=chat_json, episode_record=None):
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     budget = task["budget"] if mode == "ask" else 0
-    env = AskEnvironment(task, protocol, gatekeeper_model, facts_dir=facts_dir, budget=budget)
+    env = _EpisodeEnvironment(task, protocol, gatekeeper_model, facts_dir=facts_dir, budget=budget, ask_json=ask_json)
     first = "YOUR COLLEAGUE'S REPORT:\n" + env.opening()
     if mode == "full_protocol":
         first += "\n\nTHE PROTOCOL THAT WAS FOLLOWED:\n" + protocol
     first += (f"\n\nYou may ask up to {budget} questions." if budget else "\n\nGive your answer now.")
     messages = [{"role": "user", "content": first}]
-    episode = {"task_id": task["task_id"], "agent_model": agent_model, "mode": mode, "sample": sample,
-               "rounds": [], "questions_asked": 0, "final": None, "status": "incomplete"}
+    # A caller can retain observed turns if a backend raises during the episode.
+    episode = {} if episode_record is None else episode_record
+    episode.update(task_id=task["task_id"], agent_model=agent_model, mode=mode, sample=sample,
+                   rounds=[], questions_asked=0, final=None, status="incomplete")
     tag = f"entry_agent:{task['task_id']}:{mode}:{sample}"
     system = _system(mode)
-    for _ in range(budget + AskEnvironment.MAX_REFUSALS + 3):
+    for _ in range(budget + _EpisodeEnvironment.MAX_REFUSALS + 3):
         can_ask = env.remaining > 0
         try:
-            turn = chat_json(agent_model, messages, system=system, tag=tag, validate=lambda r: _check_turn(r, can_ask))
+            turn = ask_json(agent_model, messages, system=system, tag=tag, validate=lambda r: _check_turn(r, can_ask))
         except LLMError as e:
             episode.update(status="error", error=str(e))
             return episode

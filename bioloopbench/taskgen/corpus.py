@@ -89,15 +89,17 @@ def _body_text(sec):
     return "\n".join(out)
 
 
-def parse_article(path: Path):
+def parse_article(path: Path, *, xml_bytes=None, removed_sections=None, require_article_id=False):
     """Return a dict with metadata, protocol text and troubleshooting entries.
 
     Most articles use sibling sections ``Problem N`` / ``Potential solution``.
     Anything else is returned as a single unstructured entry so the extractor
     can still read it."""
-    root = ET.parse(path).getroot()
+    root = ET.fromstring(xml_bytes) if xml_bytes is not None else ET.parse(path).getroot()
     meta = root.find(".//article-meta")
     ids = {e.get("pub-id-type"): (e.text or "") for e in meta.findall("article-id")}
+    if require_article_id and not ids.get("pmcid"):
+        raise ValueError("Evaluation XML requires an explicit PMCID")
     title = _text(meta.find(".//article-title")) if meta.find(".//article-title") is not None else ""
     dates = []
     for pd in meta.findall("pub-date"):  # attribute conventions vary; take the earliest full date
@@ -121,8 +123,26 @@ def parse_article(path: Path):
     for sec in (body.findall("sec") if body is not None else []):
         name = _title(sec)
         if name.strip().lower() == "troubleshooting":
+            if removed_sections is not None:
+                removed_sections.append("top_level")
             trouble = sec
         elif not re.match(r"(?i)(resource availability|key resources|acknowledg|author contrib|declaration)", name):
+            # Prune before itertext(): a nested section can sit inside a list,
+            # paragraph or boxed element, not just directly below another sec.
+            for parent in sec.iter():
+                for child in list(parent):
+                    if child.tag == "sec" and _title(child).strip().casefold() == "troubleshooting":
+                        siblings = list(parent)
+                        index = siblings.index(child)
+                        if child.tail:
+                            if index:
+                                previous = siblings[index - 1]
+                                previous.tail = (previous.tail or "") + child.tail
+                            else:
+                                parent.text = (parent.text or "") + child.tail
+                        parent.remove(child)
+                        if removed_sections is not None:
+                            removed_sections.append("nested")
             sections.append({"title": name, "text": _body_text(sec)})
     entries = []
     if trouble is not None:

@@ -1,10 +1,8 @@
 """The interactive environment: a gatekeeper answers questions about how the
 experiment was carried out, from the protocol text alone.
 
-The gatekeeper is never shown the troubleshooting section, so it cannot give
-the answer away; it holds only what a lab notebook would. Answers are stored
-per task and replayed, so every agent that asks the same question gets the
-same answer.
+The gatekeeper receives the supplied protocol view. Managed execution replays
+facts only within the current episode. Successful answers remain generated text.
 """
 
 from __future__ import annotations
@@ -23,15 +21,23 @@ _locks_guard = threading.Lock()
 KINDS = ("answer", "not_recorded", "refuse")
 
 
+_LOCAL_REPLIES = {"refuse": "The lab declined this question.", "not_recorded": "Not recorded in the notebook."}
+
+
+def _render(kind, answer):
+    return {"kind": kind, "answer": _LOCAL_REPLIES.get(kind, answer)}
+
+
 def _lock_for(key):
     with _locks_guard:
         return _locks.setdefault(key, threading.Lock())
 
 
-class AskEnvironment:
+class _EpisodeEnvironment:
     MAX_REFUSALS = 3  # refusals beyond this use up a question, to stop free probing
 
-    def __init__(self, task, protocol, model, facts_dir=None, budget=None):
+    def __init__(self, task, protocol, model, facts_dir=None, budget=None, ask_json=chat_json):
+        self.ask_json = ask_json
         self.task, self.protocol, self.model = task, protocol, model
         self.facts_path = Path(facts_dir) / f"{task['task_id']}.json" if facts_dir else None
         self.remaining = task["budget"] if budget is None else budget
@@ -41,7 +47,7 @@ class AskEnvironment:
         return self.task["opening"]
 
     def _ask(self, question, facts):
-        established = "\n".join(f"- Question: {f['question']}\n  Answer: {f['answer']}"
+        established = "\n".join(f"- Question: {f['question']}\n  Answer: {_render(f['kind'], f['answer'])['answer']}"
                                 for f in facts.values() if f["kind"] != "refuse") or "(none yet)"
         system = prompts.GATEKEEPER.format(opening=self.task["opening"], protocol=self.protocol, established=established)
 
@@ -53,9 +59,9 @@ class AskEnvironment:
                 out.append("answer is required")
             return out
 
-        r = chat_json(self.model, f"QUESTION FROM THE SCIENTIST:\n{question}", system=system,
+        r = self.ask_json(self.model, f"QUESTION FROM THE SCIENTIST:\n{question}", system=system,
                       tag=f"entry_gatekeeper:{self.task['task_id']}", validate=check, max_tokens=4000)
-        return {"kind": r["kind"], "answer": r["answer"].strip()}
+        return _render(r["kind"], r["answer"].strip())
 
     def step(self, question, record=True):
         """Answer one question. Returns kind, answer, consumed (whether a
@@ -66,7 +72,7 @@ class AskEnvironment:
         with _lock_for(self.task["task_id"]):
             facts = read_json(self.facts_path, {}) if self.facts_path else {}
             if key in facts:
-                ans = {k: facts[key][k] for k in ("kind", "answer")}
+                ans = _render(facts[key]["kind"], facts[key]["answer"])
             else:
                 ans = self._ask(question, facts)
                 if record and self.facts_path:
@@ -79,6 +85,14 @@ class AskEnvironment:
         if consumed:
             self.remaining -= 1
         return {**ans, "consumed": consumed, "remaining_budget": self.remaining}
+
+
+class AskEnvironment(_EpisodeEnvironment):
+    """Public, scripted-fixture interface. Managed execution constructs its own environment."""
+    def step(self, question, record=True):
+        if not self.model.startswith("mock:"):
+            raise ValueError("Provider-backed gatekeeper turns require managed execution")
+        return super().step(question, record)
 
 
 def public_view(task):

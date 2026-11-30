@@ -1,12 +1,4 @@
-"""Run a model over accepted entry tasks and aggregate its scores.
-
-  python -m bioloopbench.entrytasks.evaluate --run generated/entry1 --model openrouter:<id> \\
-      --modes ask,full_protocol,symptom_only --split test
-
-Episodes and scores are written to <run>/results/<model>/<mode>.json, and a
-summary to <run>/results/<model>/summary.json. The evaluated model is given
-only the public view of a task (and, in full_protocol mode, the protocol).
-"""
+"""Prepare managed evaluations or exercise legacy aggregation with scripted fixtures."""
 
 from __future__ import annotations
 
@@ -14,6 +6,7 @@ import argparse
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 from ..taskgen import llm
@@ -45,6 +38,11 @@ def summarise(rows):
 
 
 def evaluate(run, model, modes, split, cfg, limit=None):
+    active = [model, cfg["models"]["judge"]]
+    if "ask" in modes:
+        active.append(cfg["models"]["gatekeeper"])
+    if any(not name.startswith("mock:") for name in active):
+        raise ValueError("Live evaluation requires --prepare-only and managed execution")
     run = Path(run)
     tasks = [read_json(run / "private" / p.name) for p in sorted((run / "public").glob("*.json"))]
     tasks = [t for t in tasks if t["status"] == "accepted" and (split == "all" or t["split"] == split)][:limit]
@@ -54,8 +52,9 @@ def evaluate(run, model, modes, split, cfg, limit=None):
         def work(t, mode=mode):
             protocol = protocol_path(run, t["pmcid"]).read_text()
             public = {k: t[k] for k in ("task_id", "split", "opening", "budget")}
-            ep = run_episode(public, protocol, model, cfg["models"]["gatekeeper"], mode=mode,
-                             facts_dir=run / "facts" if mode == "ask" else None)
+            with tempfile.TemporaryDirectory() as facts:
+                ep = run_episode(public, protocol, model, cfg["models"]["gatekeeper"], mode=mode,
+                                 facts_dir=facts if mode == "ask" else None)
             return {"episode": ep, "score": score_episode(t, ep, cfg["models"]["judge"])}
         rows, records = [], []
         for t, res in pmap(work, tasks, cfg["workers"]):
@@ -75,16 +74,35 @@ def main(argv=None):
     ap.add_argument("--run", required=True, help="run directory produced by the pipeline")
     ap.add_argument("--model", required=True, help="provider:model_id of the agent to evaluate")
     ap.add_argument("--modes", default=",".join(MODES))
-    ap.add_argument("--split", default="test", choices=("test", "development", "all"))
+    ap.add_argument("--split", choices=("test", "development", "all"))
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--prepare-only", action="store_true", help="validate and record a cohort without execution")
+    ap.add_argument("--task-ids", type=Path, help="ordered JSON array of task IDs for preparation")
+    ap.add_argument("--output-root", type=Path, help="parent directory for prepared runs")
+    ap.add_argument("--eval-config", type=Path, help="evaluation settings to record for preparation")
+    ap.add_argument("--require-clean", action="store_true", help="require clean Git state for preparation")
     args = ap.parse_args(argv)
     modes = args.modes.split(",")
+    if args.prepare_only:
+        from .run_state import prepare_run
+
+        try:
+            out = prepare_run(args.run, args.model, modes, args.split, args.limit, task_ids=args.task_ids,
+                              output_root=args.output_root, eval_config=args.eval_config,
+                              require_clean=args.require_clean)
+        except (ValueError, OSError) as exc:
+            ap.error(str(exc))
+        print(json.dumps({"status": "prepared", "run_id": out.name, "directory": str(out)}))
+        return
+    if args.task_ids or args.output_root or args.eval_config or args.require_clean:
+        ap.error("--task-ids, --output-root, --eval-config and --require-clean require --prepare-only")
     if set(modes) - set(MODES):
         ap.error(f"modes must be among {MODES}")
     cfg = read_json(Path(args.run) / "config.json")
-    llm.CACHE_DIR = Path(args.run) / "llm_cache"
-    llm.MAX_COST_USD = cfg["max_cost_usd"]
-    summary = evaluate(args.run, args.model, modes, args.split, cfg, args.limit)
+    if any(not name.startswith("mock:") for name in
+           [args.model, cfg["models"]["judge"], *([cfg["models"]["gatekeeper"]] if "ask" in modes else [])]):
+        ap.error("Live evaluation requires --prepare-only and managed execution")
+    summary = evaluate(args.run, args.model, modes, args.split or "test", cfg, args.limit)
     print(json.dumps(summary, indent=2))
     print(f"spend this invocation: ${llm.total_cost():.2f}", file=sys.stderr)
 
