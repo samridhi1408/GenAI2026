@@ -38,6 +38,160 @@ class Refusal(LLMError):
     pass
 
 
+class InvalidProviderResponse(RuntimeError):
+    """A transport receipt without a usable scientific response."""
+
+
+def _observation(data, *, gemini=False):
+    def safe(value):
+        return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_./:@ -]{1,160}", value) else None
+    return {k: safe(data.get(a)) for k, a in (
+        ("served_model", "modelVersion" if gemini else "model"),
+        ("route", "provider"), ("receipt_id", "responseId" if gemini else "id"))}
+
+
+def _reject_receipt(usage, observation, *, refusal=False):
+    exc = Refusal("Explicit provider refusal") if refusal else InvalidProviderResponse("Invalid provider response")
+    exc.usage, exc.observation = usage, observation
+    raise exc
+
+
+def _capability_evidence(obj):
+    """Provider metadata only. Ordinary answer text is never scanned for keywords."""
+    if isinstance(obj, list):
+        return any(_capability_evidence(item) for item in obj)
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            name = re.sub("[^a-z]", "", key.casefold())
+            if any(term in name for term in ("grounding", "citation", "tool", "plugin", "search",
+                                              "retrieval", "functioncall", "codeexecution", "annotation")) and value:
+                return True
+            if name in ("finishreason", "nativefinishreason") and isinstance(value, str) and value.lower() in (
+                    "tool_calls", "function_call", "unexpected_tool_call", "malformed_function_call"):
+                return True
+            if _capability_evidence(value):
+                return True
+    return False
+
+
+def _chat_tokens_valid(usage):
+    def count(n):
+        return type(n) is int and n >= 0
+
+    known = {"prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details", "completion_tokens_details"}
+    if any("token" in key.lower() and key not in known for key in usage):
+        return False
+    incoming, outgoing = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    if not count(incoming) or not count(outgoing):
+        return False
+    total = usage.get("total_tokens", incoming + outgoing)
+    if not count(total) or total != incoming + outgoing:
+        return False
+    for field, parent, supported in (
+            ("prompt_tokens_details", incoming, {"cached_tokens", "audio_tokens"}),
+            ("completion_tokens_details", outgoing, {"reasoning_tokens", "audio_tokens",
+                                                     "accepted_prediction_tokens", "rejected_prediction_tokens"})):
+        if field in usage:
+            details = usage[field]
+            if (not isinstance(details, dict) or details.keys() - supported
+                    or any(not count(v) or v > parent for v in details.values())):
+                return False
+            if (field == "completion_tokens_details" and
+                    details.get("accepted_prediction_tokens", 0) + details.get("rejected_prediction_tokens", 0) > parent):
+                return False
+    return True
+
+
+def _managed_chat(d):
+    u = d.get("usage")
+    u = u if isinstance(u, dict) else {}
+    usage = u.get("prompt_tokens"), u.get("completion_tokens"), u.get("cost")
+    observation = _observation(d)
+    if not _chat_tokens_valid(u):
+        observation["invalid_token_usage"] = True
+        usage = None, None, u.get("cost")
+    if _capability_evidence(d):
+        observation["capability_violation"] = True
+        _reject_receipt(usage, observation)
+    if d.get("provider") is not None and observation["route"] is None:
+        observation["identity_violation"] = True
+        _reject_receipt(usage, observation)
+    choices = d.get("choices")
+    if (set(d) - {"id", "object", "created", "model", "provider", "choices", "usage",
+                  "system_fingerprint", "service_tier"} or not isinstance(choices, list) or len(choices) != 1):
+        _reject_receipt(usage, observation)
+    c = choices[0]
+    if not isinstance(c, dict) or set(c) - {"index", "message", "finish_reason", "native_finish_reason", "logprobs"}:
+        _reject_receipt(usage, observation)
+    msg = c.get("message")
+    if not isinstance(msg, dict) or set(msg) - {"role", "content", "refusal"} or msg.get("role", "assistant") != "assistant":
+        _reject_receipt(usage, observation)
+    if c.get("native_finish_reason") not in (None, "stop", "STOP", "content_filter"):
+        _reject_receipt(usage, observation)
+    if msg.get("refusal") is not None and not isinstance(msg["refusal"], str):
+        _reject_receipt(usage, observation)
+    if c.get("finish_reason") == "content_filter" or (c.get("finish_reason") == "stop"
+            and isinstance(msg.get("refusal"), str) and msg["refusal"].strip()):
+        _reject_receipt(usage, observation, refusal=True)
+    text = msg.get("content")
+    if (c.get("finish_reason") != "stop" or c.get("native_finish_reason") not in (None, "stop", "STOP")
+            or not isinstance(text, str) or not text.strip()):
+        _reject_receipt(usage, observation)
+    return text, *usage, observation
+
+
+def _managed_gemini(d):
+    u = d.get("usageMetadata")
+    u = u if isinstance(u, dict) else {}
+    tin, candidates = u.get("promptTokenCount"), u.get("candidatesTokenCount")
+    thoughts = u.get("thoughtsTokenCount", 0)
+    def count(n):
+        return type(n) is int and n >= 0
+    # Cached input is a subset of prompt tokens. Tool billing is unsupported.
+    components_ok = all(count(n) for k, n in u.items() if k.endswith("TokenCount"))
+    totals = {"promptTokensDetails": tin, "candidatesTokensDetails": candidates,
+              "cacheTokensDetails": u.get("cachedContentTokenCount"),
+              "toolUsePromptTokensDetails": u.get("toolUsePromptTokenCount")}
+    for field, details in u.items():
+        if field.endswith("TokensDetails"):
+            if not isinstance(details, list) or any(not isinstance(item, dict) or not count(item.get("tokenCount"))
+                                                    for item in details):
+                components_ok = False
+            elif details and sum(item["tokenCount"] for item in details) != totals.get(field):
+                components_ok = False
+    valid = (components_ok and count(tin) and count(candidates) and count(thoughts)
+             and u.get("cachedContentTokenCount", 0) <= tin and not u.get("toolUsePromptTokenCount")
+             and u.get("totalTokenCount", tin + candidates + thoughts) == tin + candidates + thoughts)
+    usage = (tin if count(tin) else None, candidates + thoughts if valid else None, None)
+    observation = _observation(d, gemini=True)
+    if _capability_evidence(d):
+        observation["capability_violation"] = True
+        _reject_receipt(usage, observation)
+    if set(d) - {"modelVersion", "responseId", "candidates", "usageMetadata", "promptFeedback", "createTime"}:
+        _reject_receipt(usage, observation)
+    feedback = d.get("promptFeedback") or {}
+    if isinstance(feedback, dict) and feedback.get("blockReason") in ("SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT"):
+        _reject_receipt(usage, observation, refusal=True)
+    choices = d.get("candidates")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        _reject_receipt(usage, observation)
+    c = choices[0]
+    if set(c) - {"index", "content", "finishReason", "safetyRatings", "avgLogprobs", "tokenCount"}:
+        _reject_receipt(usage, observation)
+    if c.get("finishReason") in ("SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT"):
+        _reject_receipt(usage, observation, refusal=True)
+    content = c.get("content")
+    parts = content.get("parts") if isinstance(content, dict) and not (content.keys() - {"role","parts"}) else None
+    if (c.get("finishReason") != "STOP" or not isinstance(parts, list) or not parts
+            or any(not isinstance(p, dict) or set(p) - {"text", "thought"} or not isinstance(p.get("text"), str)
+                   for p in parts)):
+        _reject_receipt(usage, observation)
+    text = "".join(p["text"] for p in parts if not p.get("thought"))
+    if not text.strip():
+        _reject_receipt(usage, observation)
+    return text, *usage, observation
+
+
 class BudgetExceeded(RuntimeError):
     """Deliberately not an LLMError, so nothing downstream swallows it."""
 
@@ -64,8 +218,30 @@ def _count(model, calls=0, cached=0, input_tokens=0, output_tokens=0, cost=0.0):
         u["cost_usd"] += cost or 0.0
 
 
-def _post(url, body, headers, timeout=300, retries=8):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def _post(url, body, headers, timeout=300, retries=8, *, single_attempt=False):
     data = json.dumps(body).encode()
+    if single_attempt:
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
+        opener = urllib.request.build_opener(_NoRedirect())
+        single_attempt()  # Durably mark the one authorized transport attempt.
+        try:
+            with opener.open(req, timeout=timeout) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            try:
+                data = json.load(exc)
+            except (ValueError, TypeError, AttributeError):
+                raise exc from None
+            finally:
+                exc.close()
+            if isinstance(data, dict):
+                return {**data, "error": data.get("error") or True}
+            raise
     for attempt in range(retries):
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
         try:
@@ -90,7 +266,7 @@ def _post(url, body, headers, timeout=300, retries=8):
 GEMINI_KEY_STOP_AFTER = "2026-11-19"
 
 
-def _gemini(model, system, messages, max_tokens):
+def _gemini(model, system, messages, max_tokens, *, managed=False):
     stop = os.environ.get("GEMINI_KEY_STOP_AFTER", GEMINI_KEY_STOP_AFTER)
     # Compared in UTC, which is ahead of US time zones, so the key is dropped
     # early rather than late whichever zone the credit expiry is counted in.
@@ -108,63 +284,80 @@ def _gemini(model, system, messages, max_tokens):
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    d = _post(url, body, {"x-goog-api-key": key})
+    d = _post(url, body, {"x-goog-api-key": key}, single_attempt=managed)
+    if managed:
+        return _managed_gemini(d)
+    u = d.get("usageMetadata") or {}
+    tin, candidates = u.get("promptTokenCount"), u.get("candidatesTokenCount")
+    tout = candidates + (u.get("thoughtsTokenCount") or 0) if candidates is not None else None
     cands = d.get("candidates") or []
     if not cands:
-        raise Refusal(f"no candidates: {json.dumps(d.get('promptFeedback'))}")
+        exc = Refusal(f"no candidates: {json.dumps(d.get('promptFeedback'))}")
+        exc.usage = (tin, tout, None)
+        raise exc
     parts = cands[0].get("content", {}).get("parts") or []
     text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
     if not text:
-        raise Refusal(f"empty response, finishReason={cands[0].get('finishReason')}")
-    u = d.get("usageMetadata", {})
+        exc = Refusal(f"empty response, finishReason={cands[0].get('finishReason')}")
+        exc.usage = (tin, tout, None)
+        raise exc
     out = (u.get("candidatesTokenCount") or 0) + (u.get("thoughtsTokenCount") or 0)
     return text, u.get("promptTokenCount", 0), out
 
 
-def _chat_completions(base, key, body):
-    d = _post(f"{base}/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else {})
+def _chat_completions(base, key, body, *, managed=False):
+    d = _post(f"{base}/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else {}, single_attempt=managed)
+    if managed:
+        return _managed_chat(d)
     if "choices" not in d:
         raise LLMError(f"unexpected response: {json.dumps(d)[:300]}")
     text = d["choices"][0]["message"].get("content") or ""
-    if not text:
-        raise Refusal(f"empty response, finish_reason={d['choices'][0].get('finish_reason')}")
     u = d.get("usage") or {}
+    usage = u.get("prompt_tokens"), u.get("completion_tokens"), u.get("cost")
+    if not text:
+        exc = Refusal(f"empty response, finish_reason={d['choices'][0].get('finish_reason')}")
+        exc.usage = usage
+        raise exc
     return text, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), u.get("cost") or 0.0
 
 
-def _openai(model, system, messages, max_tokens):
+def _openai(model, system, messages, max_tokens, *, managed=False):
     base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     msgs = ([{"role": "system", "content": system}] if system else []) + messages
     return _chat_completions(base, os.environ.get("OPENAI_API_KEY", ""),
-                             {"model": model, "messages": msgs, "max_completion_tokens": max_tokens})
+                             {"model": model, "messages": msgs, "max_completion_tokens": max_tokens}, managed=managed)
 
 
-def _openrouter(model, system, messages, max_tokens):
+def _openrouter(model, system, messages, max_tokens, *, managed=False):
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         raise LLMError("OPENROUTER_API_KEY is not set")
     msgs = ([{"role": "system", "content": system}] if system else []) + messages
     return _chat_completions("https://openrouter.ai/api/v1", key,
-                             {"model": model, "messages": msgs, "max_tokens": max_tokens, "usage": {"include": True}})
+                             {"model": model, "messages": msgs, "max_tokens": max_tokens, "usage": {"include": True}}, managed=managed)
 
 
 _anthropic_client = None
 
 
-def _anthropic(model, system, messages, max_tokens):
+def _anthropic(model, system, messages, max_tokens, *, get_client=None):
     global _anthropic_client
     try:
         import anthropic
     except ImportError:
         raise LLMError("pip install anthropic to use anthropic: models") from None
-    if _anthropic_client is None:
-        _anthropic_client = anthropic.Anthropic(max_retries=5)
+    if get_client is None:
+        if _anthropic_client is None:
+            _anthropic_client = anthropic.Anthropic(max_retries=5)
+        client = _anthropic_client
+    else:
+        client = get_client(anthropic)
     kwargs = {"model": model, "max_tokens": max_tokens, "messages": messages}
     if system:
         kwargs["system"] = system
     try:
         # Streaming keeps long generations under the HTTP timeout.
-        with _anthropic_client.messages.stream(**kwargs) as stream:
+        with client.messages.stream(**kwargs) as stream:
             r = stream.get_final_message()
     except anthropic.APIStatusError as e:
         raise LLMError(f"anthropic {e.status_code}: {e.message}") from None
@@ -237,7 +430,7 @@ def parse_json(text):
     return obj
 
 
-def chat_json(model, messages, *, system="", max_tokens=16000, tag="", validate=None, attempts=3):
+def chat_json(model, messages, *, system="", max_tokens=16000, tag="", validate=None, attempts=3, request=None):
     """Call ``chat`` and parse JSON. ``validate(obj)`` returns a list of problems;
     on a parse failure or any problem the model is shown the error and asked to
     correct its reply."""
@@ -246,17 +439,19 @@ def chat_json(model, messages, *, system="", max_tokens=16000, tag="", validate=
     messages = list(messages)
     last = "no attempt made"
     for i in range(attempts):
-        reply = chat(model, messages, system=system, max_tokens=max_tokens, tag=f"{tag}#{i}" if i else tag)
+        reply = (request or chat)(model, messages, system=system, max_tokens=max_tokens, tag=f"{tag}#{i}" if i else tag)
         try:
             obj = parse_json(reply)
+            # The checkpoint writer requires finite JSON and valid UTF-8.
+            json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
             problems = validate(obj) if validate else []
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
             problems = [f"reply could not be read as the requested JSON: {e}"]
             obj = None
         if not problems:
             return obj
         last = "; ".join(problems[:8])
-        messages += [{"role": "assistant", "content": reply},
+        messages += [{"role": "assistant", "content": reply.encode("utf-8", "backslashreplace").decode()},
                      {"role": "user", "content": "Your reply had these problems:\n- " + "\n- ".join(problems[:12])
                       + "\nReturn the complete corrected JSON only."}]
     raise LLMError(f"no valid JSON after {attempts} attempts: {last}")

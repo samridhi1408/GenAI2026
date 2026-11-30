@@ -131,7 +131,7 @@ The three settings form a ladder. The same model answers the same task with more
 | `ask` | The opening, plus up to 6 questions to a simulated lab | Whether the model can find out what it needs by asking |
 | `full_protocol` | The opening and the whole protocol | Reasoning with everything available. This is the practical ceiling. Also asked which step the problem relates to. |
 
-In the ask setting a **gatekeeper** model plays the lab. It answers only from the protocol text and never sees the troubleshooting section, so it cannot give the answer away. Its answers are stored and replayed, so two models asking the same question get the same answer. The model may answer at any point; six questions is a cap, not a requirement.
+In the ask setting a **gatekeeper** model plays the lab. The historical pilot supplied the protocol and reused per-task answers. Managed execution isolates episode facts. A development audit found original solution evidence repeated in some method sections, and the successful-answer disclosure policy remains under review. The model may answer at any point; six questions is a cap, not a requirement.
 
 Scores per task:
 
@@ -142,20 +142,16 @@ Scores per task:
 
 Summaries report top-1 both over all tasks and excluding `symptom_solved` tasks. The second number is the more informative one: it removes tasks that can be answered without knowing anything about the experiment.
 
-Running an evaluation:
+### Preparing a development cohort
+
+The original dataset-local executor could reuse calibration replies and gatekeeper facts. Provider-backed evaluation now requires the managed pathway. To prepare a development smoke cohort offline, run
 
 ```sh
 python -m bioloopbench.entrytasks.evaluate --run generated/entry5k \
-    --model openrouter:<model id> --split test --limit 50
+    --model mock:audit --split development --limit 3 --prepare-only
 ```
 
-Results go to `generated/entry5k/results/<model>/`. To read conversations:
-
-```sh
-python -m bioloopbench.entrytasks.transcripts --run generated/entry5k --model openrouter:<model id> --n 8
-```
-
-`evaluate` selects tasks by `--split` only. Evaluating on a custom date range currently needs a small change to filter by task IDs from the manifest.
+Preparation records a frozen cohort in a sibling run directory. Live dispatch is on hold pending deployment, protocol and successful gatekeeper-answer review. Managed execution requires a separate explicit spending authorization. Historical result files remain readable. See the [managed evaluation documentation](entrytasks.md).
 
 ### Pilot result
 
@@ -222,7 +218,7 @@ Estimated cost of the run was about $500 at list prices, roughly $0.10 per accep
 ## 7. Practical notes
 
 - **Gemini key.** The key used for generation ran on credits that expired on 19 November 2026. The `gemini:` backend refuses calls after that date (`GEMINI_KEY_STOP_AFTER` in `bioloopbench/taskgen/llm.py`). To run anything now, set model roles to `openrouter:<model id>` in the config, or update the constant after replacing the key. See `docs/api-keys.md`.
-- **Evaluation needs a gatekeeper and a judge**, taken from the run's `config.json`. Both are currently `gemini:` models, so change them there before evaluating.
+- **Evaluation needs a gatekeeper and a judge**, taken from the run's `config.json`. The archive records the historical `gemini:` models. Preserve that file. Prospective evaluation overrides belong in the separate preparation config and require deployment review.
 - **Tests.** `python -m unittest discover -s tests` runs 94 tests with scripted model replies; no network or key needed.
 - **Older design.** `bioloopbench/taskgen/` is the earlier sibling-cause pipeline. It produced no usable tasks and is kept only because the entry-task code reuses its corpus, model client and checking modules. `docs/taskgen.md` describes it.
 

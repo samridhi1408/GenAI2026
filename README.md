@@ -21,6 +21,8 @@ bioloopbench/taskgen/      Automated task generation from STAR Protocols (docs/t
 configs/seed_topics.json  Seed topics for task generation
 ```
 
+For the managed Entry5k workflow, release conditions and private dataset setup, see the [evaluation handoff](docs/evaluation-handoff.md).
+
 ## Benchmark records
 
 The hierarchy is **task family → task → hidden instance**. Multiple hidden instances can share one task. A trajectory records an interaction with an instance.
@@ -73,3 +75,5 @@ See [record conventions](docs/design.md) for field semantics and validation cove
 ## Automated task generation
 
 See [docs/taskgen.md](docs/taskgen.md) for the pipeline that builds interactive tasks from published troubleshooting sections.
+
+The historical `task_001` materials include evaluator references, hidden instances, provenance, and simulator lookup data already present in public Git history. Treat this task as a disclosed demonstration and exclude it from held-out evaluation claims. It is separate from Entry5k.
