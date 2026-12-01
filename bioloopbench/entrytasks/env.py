@@ -7,6 +7,7 @@ facts only within the current episode. Successful answers remain generated text.
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 
@@ -22,6 +23,18 @@ KINDS = ("answer", "not_recorded", "refuse")
 
 
 _LOCAL_REPLIES = {"refuse": "The lab declined this question.", "not_recorded": "Not recorded in the notebook."}
+
+
+def gatekeeper_style():
+    """'strict' (the default) or 'relaxed', from BLB_GATEKEEPER. Experimental."""
+    style = os.environ.get("BLB_GATEKEEPER") or "strict"
+    if style not in prompts.GATEKEEPERS:
+        raise ValueError(f"BLB_GATEKEEPER must be one of {sorted(prompts.GATEKEEPERS)}")
+    return style
+
+
+def gatekeeper_prompt():
+    return prompts.GATEKEEPERS[gatekeeper_style()]
 
 
 def _render(kind, answer):
@@ -49,7 +62,7 @@ class _EpisodeEnvironment:
     def _ask(self, question, facts):
         established = "\n".join(f"- Question: {f['question']}\n  Answer: {_render(f['kind'], f['answer'])['answer']}"
                                 for f in facts.values() if f["kind"] != "refuse") or "(none yet)"
-        system = prompts.GATEKEEPER.format(opening=self.task["opening"], protocol=self.protocol, established=established)
+        system = gatekeeper_prompt().format(opening=self.task["opening"], protocol=self.protocol, established=established)
 
         def check(r):
             out = []

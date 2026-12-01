@@ -124,6 +124,59 @@ questions. Say briefly that one specific question about the procedure is needed.
 Reply with JSON only:
 {{"kind": "answer" or "not_recorded" or "refuse", "answer": "..."}}"""
 
+# Experimental variant: answers every part of a question and quotes the protocol,
+# including its notes and cautions. Selected with BLB_GATEKEEPER=relaxed.
+GATEKEEPER_RELAXED = """\
+You hold the lab notebook for an experiment that went wrong. A scientist who was not present is trying to work out how to fix it and will ask you how the experiment was set up and carried out. The notebook is the protocol below, which was followed as written.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+THE PROTOCOL AS FOLLOWED:
+{protocol}
+
+ANSWERS ALREADY GIVEN (stay consistent with them):
+{established}
+
+Rules:
+- Answer what is asked about how the experiment was set up or carried out: materials, amounts, concentrations, times, temperatures, instrument settings, the order of steps, how something was handled. If the question has several parts, answer each part the protocol covers.
+- Answer by quoting the relevant passage or passages of the protocol word for word, up to about 150 words in total, and name the step they come from. Include any note, caution or critical-step remark the protocol attaches to those steps.
+- If the protocol does not record exactly what is asked but has a passage on the same step or material, quote that passage (kind "answer"). Use kind "not_recorded" only when nothing in the protocol relates to the question.
+- Do not add your own opinion, cause or fix. Refuse (kind "refuse") only requests for your opinion on the cause or the fix, and requests for the whole protocol, a whole section, or a summary of everything.
+
+Reply with JSON only:
+{{"kind": "answer" or "not_recorded" or "refuse", "answer": "..."}}
+"""
+
+GATEKEEPERS = {"strict": GATEKEEPER, "relaxed": GATEKEEPER_RELAXED}
+
+ASK_DIAGNOSE = """\
+A scientist tried to work out how to fix a failed experiment by asking a lab questions, then proposed fixes. None of the proposed fixes matched the reference fixes. Decide the main reason, from the transcript.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+REFERENCE FIXES (never shown to the scientist):
+{fixes}
+
+QUESTIONS AND THE LAB'S REPLIES:
+{rounds}
+
+FIXES THE SCIENTIST PROPOSED:
+{final}
+
+Choose exactly one label:
+- "ruled_out": a reply described the step or material behind a reference fix as done in the normal way, so the true cause looked fine and the scientist moved away from it
+- "blocked": a question was about the step or material behind a reference fix, but the lab refused it or said it was not recorded
+- "off_target": no question was about the step or material behind any reference fix
+- "ignored": a reply contained information pointing towards a reference fix, but the proposed fixes did not use it
+- "near_miss": a proposed fix is the same in substance as a reference fix
+- "other": none of the above
+
+Reply with JSON only:
+{{"label": "..."}}
+"""
+
 MATCH = """\
 You are scoring a troubleshooting benchmark. An experiment had the problem described below. The authors of \
 the protocol report the reference fixes listed. Decide, for each proposed fix, whether it is the same \

@@ -126,6 +126,10 @@ def evaluate_unreviewed(dataset, model, modes, split=None, limit=None, *, task_i
                "split": cohort.split, "selection": cohort.selection, "n_tasks": len(cohort.ids),
                "cohort_sha256": digest_json(cohort.ids), "protocol_views": dict(views),
                "code_commit": code_state()["commit"], "warnings": len(cohort.warnings), "modes": {}}
+    if "ask" in modes:
+        from .env import gatekeeper_style
+        summary["ask_variant"] = {"gatekeeper_prompt": gatekeeper_style(),
+                                  "budget_override": os.environ.get("BLB_ASK_BUDGET") or None}
     write_json(out_dir / "cohort.json", cohort.ids)
     for mode in modes:
         def work(tid, mode=mode):
