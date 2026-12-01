@@ -389,9 +389,18 @@ _BACKENDS = {"gemini": _gemini, "openai": _openai, "openrouter": _openrouter, "a
 CACHE_DIR: Path | None = None  # set by the pipeline; None disables caching
 
 
-def chat(model, messages, *, system="", max_tokens=16000, tag="", cache=True):
+def default_max_tokens():
+    """Output limit for calls that do not set one. BLB_MAX_OUTPUT_TOKENS overrides
+    the default of 16000: raise it for models that reason at length, lower it for
+    local models with a small context window."""
+    return int(os.environ.get("BLB_MAX_OUTPUT_TOKENS") or 16000)
+
+
+def chat(model, messages, *, system="", max_tokens=None, tag="", cache=True):
     """Return the model's text reply. ``messages`` is a list of role/content dicts
     or a single user string."""
+    if max_tokens is None:
+        max_tokens = default_max_tokens()
     if isinstance(messages, str):
         messages = [{"role": "user", "content": messages}]
     provider, _, model_id = model.partition(":")
@@ -430,13 +439,15 @@ def parse_json(text):
     return obj
 
 
-def chat_json(model, messages, *, system="", max_tokens=16000, tag="", validate=None, attempts=3, request=None):
+def chat_json(model, messages, *, system="", max_tokens=None, tag="", validate=None, attempts=3, request=None):
     """Call ``chat`` and parse JSON. ``validate(obj)`` returns a list of problems;
     on a parse failure or any problem the model is shown the error and asked to
     correct its reply."""
     if isinstance(messages, str):
         messages = [{"role": "user", "content": messages}]
     messages = list(messages)
+    if max_tokens is None:
+        max_tokens = default_max_tokens()
     last = "no attempt made"
     for i in range(attempts):
         reply = (request or chat)(model, messages, system=system, max_tokens=max_tokens, tag=f"{tag}#{i}" if i else tag)

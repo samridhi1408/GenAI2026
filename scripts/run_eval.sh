@@ -9,6 +9,9 @@
 # start again after an interruption. Only counts and scores are written to the
 # log; task content stays in the result files.
 #
+# BLB_MAX_OUTPUT_TOKENS sets the solver's output limit (default 16000): raise it
+# for models that reason at length, lower it for local models with small context.
+#
 # The OpenRouter key is read from the environment, or from the file named by
 # BLB_ENV_FILE (default ~/.config/bioloopbench/env, which should be mode 600 and
 # contain a line: export OPENROUTER_API_KEY=...). It is never written anywhere.
