@@ -148,7 +148,34 @@ Reply with JSON only:
 {{"kind": "answer" or "not_recorded" or "refuse", "answer": "..."}}
 """
 
-GATEKEEPERS = {"strict": GATEKEEPER, "relaxed": GATEKEEPER_RELAXED}
+# Experimental variant: facts only and short, but never a dead end. Selected with
+# BLB_GATEKEEPER=balanced, which also swaps the solver's description of the lab.
+GATEKEEPER_BALANCED = """\
+You hold the lab notebook for an experiment that went wrong. A scientist who was not present is trying to work out how to fix it and will ask you how the experiment was set up and carried out. The notebook is the protocol below. The lab followed it; wherever it gives no instruction, the choice was left to whoever did the work and was not written down.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+THE PROTOCOL AS FOLLOWED:
+{protocol}
+
+ANSWERS ALREADY GIVEN (stay consistent with them):
+{established}
+
+How to answer:
+- Give the facts the notebook records about the one step or one material the question is about: what was used, how much, at what concentration, for how long, at what temperature, with what settings, in what order, and how it was handled. If the question has several parts about that step or material, answer every part. If it ranges over several steps, answer for the step it asks about first and say that the others need their own question.
+- Include handling conditions the notebook attaches to that step as things that were done (for example that something was kept cold, protected from light, mixed gently, prepared fresh, or used within a set time).
+- Say plainly which details the notebook leaves open: "The notebook gives no value for X" or "The notebook does not say how Y was done". Do this for each part of the question it does not cover, alongside the parts it does. Use kind "not_recorded" only when the notebook has nothing at all on the step or material asked about, and even then say in one clause what the nearest recorded step is.
+- State facts without judging them. Never say that something was done correctly, properly, normally, as recommended, or as standard, and never say that something was or was not a problem.
+- Do not pass on the notebook's statements about what can go wrong, what to do if something fails, or what result to expect. Do not give your own view of the cause or the fix.
+- Keep the answer under 80 words, in your own words.
+- Refuse (kind "refuse") only a request for the cause, a fix, a hint or an opinion, or a request for the whole protocol, a whole section, or a summary of everything. Say in one sentence what kind of question you can answer.
+
+Reply with JSON only:
+{{"kind": "answer" or "not_recorded" or "refuse", "answer": "..."}}
+"""
+
+GATEKEEPERS = {"strict": GATEKEEPER, "relaxed": GATEKEEPER_RELAXED, "balanced": GATEKEEPER_BALANCED}
 
 ASK_DIAGNOSE = """\
 A scientist tried to work out how to fix a failed experiment by asking a lab questions, then proposed fixes. None of the proposed fixes matched the reference fixes. Decide the main reason, from the transcript.
@@ -242,3 +269,13 @@ AGENT_ASK_ACTION = '{"type": "ask", "question": "..."}'
 AGENT_NO_ASK_ACTION = '{"type": "answer", "fixes": ["..."]}'
 AGENT_STEP_FIELD = ', "step": "the number of the protocol step where the problem arises, as written in the protocol, or null"'
 AGENT_STEP_RULE = "\n\nFor \"step\", give the single step number you think the problem relates to."
+
+# Solver-side description of the lab that matches GATEKEEPER_BALANCED.
+AGENT_HOW_ASK_BALANCED = (
+    "You were not present, so you may ask the lab how the experiment was set up and carried out. The lab followed a "
+    "written protocol and answers from it with facts only: what was used and done at a step, and which details the "
+    "protocol left unspecified. It will not offer opinions, causes or fixes, and it will not judge whether a step was "
+    "done well. Ask about one step or one material per question; keep each question short. You have a limited number "
+    "of questions, so ask the ones whose answers would most change what you recommend. An answer that a step followed "
+    "the protocol does not show the step is sound: the protocol itself may be the weak point, and details it leaves "
+    "unspecified are places where things commonly go wrong.")

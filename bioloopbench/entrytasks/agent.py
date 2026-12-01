@@ -16,7 +16,7 @@ import os
 
 from ..taskgen.llm import LLMError, chat_json
 from . import prompts
-from .env import _EpisodeEnvironment
+from .env import _EpisodeEnvironment, gatekeeper_style
 
 MODES = ("ask", "full_protocol", "symptom_only")
 MAX_FIXES = 3
@@ -25,8 +25,11 @@ MAX_FIX_WORDS = 60
 
 def _system(mode):
     step = mode == "full_protocol"
+    how = prompts.AGENT_HOW[mode]
+    if mode == "ask" and gatekeeper_style() == "balanced":
+        how = prompts.AGENT_HOW_ASK_BALANCED
     return prompts.AGENT_SYSTEM.format(
-        how=prompts.AGENT_HOW[mode],
+        how=how,
         action=prompts.AGENT_ASK_ACTION if mode == "ask" else prompts.AGENT_NO_ASK_ACTION,
         step_field=prompts.AGENT_STEP_FIELD if step else "",
         step_rule=prompts.AGENT_STEP_RULE if step else "")
