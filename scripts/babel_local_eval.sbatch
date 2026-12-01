@@ -52,6 +52,7 @@ PORT=$((20000 + RANDOM % 20000))
 CACHE=/scratch/$USER/blb-hf-$SLURM_JOB_ID
 mkdir -p "$CACHE" || { echo "cannot create $CACHE" >&2; exit 2; }
 export HF_HUB_CACHE=$CACHE
+export VLLM_ENGINE_READY_TIMEOUT_S=3000   # large weights load slowly; the default of 600 s is too short
 SERVER_LOG=generated/entry5k-evaluations/logs/local-$SLURM_JOB_ID.vllm.log
 
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
