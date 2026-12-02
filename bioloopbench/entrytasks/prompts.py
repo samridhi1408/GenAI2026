@@ -279,3 +279,28 @@ AGENT_HOW_ASK_BALANCED = (
     "of questions, so ask the ones whose answers would most change what you recommend. An answer that a step followed "
     "the protocol does not show the step is sound: the protocol itself may be the weak point, and details it leaves "
     "unspecified are places where things commonly go wrong.")
+
+# Automated error analysis of missed symptom-only and full-protocol episodes.
+ERROR_ANALYSIS = """\
+A scientist proposed fixes for a failed experiment. None of them was judged to match the reference fixes. Classify the miss by looking at the proposed fix that comes closest to any reference fix.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+REFERENCE FIXES, EACH WITH THE CAUSE IT ADDRESSES (never shown to the scientist):
+{fixes}
+
+FIXES THE SCIENTIST PROPOSED:
+{final}
+
+Choose exactly one label for the closest proposed fix:
+- "near_miss": it is the same corrective action in substance as a reference fix
+- "right_cause_other_fix": it addresses the same underlying cause as a reference fix, but with a different corrective action
+- "right_step_other_cause": it changes the same step, reagent or component as a reference fix, but for a different reason
+- "other_specific": it is a specific, sensible fix for this problem that targets a cause and a step not among the references
+- "generic": it is general good practice for this kind of experiment rather than a fix for this particular failure
+- "implausible": it would not be expected to address the reported problem
+
+Reply with JSON only:
+{{"label": "..."}}
+"""
