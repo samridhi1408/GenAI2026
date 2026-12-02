@@ -152,6 +152,92 @@ Truthful answers about the relevant step therefore read as confirmation that the
 step was fine. Making questions useful would need a hidden deviation per task
 for the model to discover, which is future work.
 
+## Analysis
+
+Produced by `python -m bioloopbench.entrytasks.error_analysis` over the nine
+models in the main table. The breakdowns are computed from the scores; the miss
+labels come from a model reading each miss.
+
+### How hard are individual tasks?
+
+Number of the nine models with a correct fix in their top three, per task:
+
+| Models that solved the task | 0 | 1–2 | 3–4 | 5–6 | 7–8 | 9 |
+|---|---|---|---|---|---|---|
+| Tasks, symptom only | 47 | 61 | 70 | 75 | 46 | 1 |
+| Tasks, full protocol | 25 | 56 | 50 | 75 | 86 | 8 |
+
+- 47 of 300 tasks (16%) are solved by no model from the symptom alone; 25 (8%)
+  remain unsolved by every model even with the protocol.
+- Almost no task is solved by everyone, so the set separates models across its
+  whole range.
+
+### By topic
+
+Mean top-1 across the nine models.
+
+| Topic | Tasks | Symptom only | Full protocol | Gain |
+|---|---|---|---|---|
+| Cloning | 48 | 17.4% | 34.0% | +16.6 |
+| Western blot | 47 | 18.2% | 32.9% | +14.7 |
+| Protein | 28 | 22.2% | 35.3% | +13.1 |
+| PCR | 47 | 24.6% | 35.7% | +11.1 |
+| Immunostaining | 48 | 28.2% | 38.7% | +10.5 |
+| Sequencing library prep | 41 | 20.1% | 29.5% | +9.4 |
+| CRISPR | 9 | 18.5% | 25.9% | +7.4 |
+| Delivery | 32 | 25.7% | 24.7% | −1.0 |
+
+The protocol helps in every topic except delivery (transfection and
+transduction), where it makes no difference. CRISPR has only nine tasks, so its
+row is unreliable.
+
+### By task properties
+
+| Group | Tasks | Symptom only top-1 | Full protocol top-1 |
+|---|---|---|---|
+| Symptom-solved during task generation | 69 | 42.0% | 50.4% |
+| Not symptom-solved | 231 | 16.2% | 27.9% |
+| One reference fix | 61 | 12.4% | 25.1% |
+| Two reference fixes | 95 | 21.9% | 32.6% |
+| Three reference fixes | 87 | 29.0% | 36.3% |
+| Four or more reference fixes | 57 | 21.9% | 37.0% |
+
+- The symptom-solved flag, set with a different model when the tasks were
+  built, carries over: those tasks are about 26 points easier for these models.
+- Tasks with a single reference fix are the hardest. Part of that is mechanical:
+  fewer references means fewer ways to be counted right.
+
+### What do wrong answers look like?
+
+`gpt-6.2-sol` read every completed episode with no match in the top three
+(2,434 episodes) beside the reference fixes and their causes, and labelled the
+proposed fix that came closest.
+
+| Closest proposed fix | Symptom only (1,356 misses) | Full protocol (1,078 misses) |
+|---|---|---|
+| Same step or reagent as a reference fix, but for a different reason | 40% | 36% |
+| Same underlying cause as a reference fix, but a different corrective action | 36% | 31% |
+| Specific and sensible, but a different cause and step | 16% | 24% |
+| Same action in substance as a reference fix (judge was strict) | 7% | 8% |
+| Would not address the problem | 1.5% | 1.0% |
+| General good practice, not specific | 0.1% | 0.4% |
+
+- **Wrong answers are rarely careless.** Under 2% are implausible or generic.
+- **About three quarters of misses are in the right neighbourhood:** the model
+  changed the right step, or identified the right cause, but did not propose the
+  authors' fix.
+- **A third of misses name the right cause with a different remedy.** Some of
+  these are probably valid fixes the article did not list, so the scores
+  understate how often models would actually help. The benchmark measures
+  agreement with the authors' fix, not whether a fix would work.
+- **Judge strictness is a small effect.** If every "same in substance" miss were
+  counted as correct, top-3 would rise by about 3 points on average.
+- The pattern is similar across models. `LFM3-1.7B` is the exception, with 19%
+  of its symptom-only misses implausible.
+
+These labels come from one model and have not been checked by a person, so the
+percentages are indicative.
+
 ## Caveats
 
 - **Preliminary and unreviewed.** See the note at the top.
@@ -186,7 +272,7 @@ for the model to discover, which is future work.
 ## Cost
 
 API spend for everything above, including dropped runs and the ask experiments,
-was about $150. Local models cost about $1 each for the judge.
+was about $155, including $3.61 for the error analysis. Local models cost about $1 each for the judge.
 
 ## Where the data is
 
@@ -194,6 +280,7 @@ On Babel, under `~/projects/GenAI2026/generated/`:
 
 - `entry5k-evaluations/unreviewed/<model>/` — main runs (`summary.json`,
   `symptom_only.json`, `full_protocol.json`)
+- `entry5k-evaluations/analysis/` — `report.json` and per-episode `error_labels.json`
 - `entry5k-ask-screen/`, `entry5k-ask-zero/`, `entry5k-ask-relaxed/`,
   `entry5k-ask-balanced/` — ask experiments, with `ask_diagnosis.json` labels
 
