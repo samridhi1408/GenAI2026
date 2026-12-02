@@ -20,6 +20,14 @@ managed pathway's approvals and should be labelled as preliminary.
 - **Asking questions does not help.** With up to six questions to a lab
   "gatekeeper", no model beat its own symptom-only score, under three different
   sets of gatekeeper instructions.
+- **Wrong answers are mostly near the mark.** In an automated reading of the
+  2,434 misses, about three quarters changed the right step or named the right
+  cause without proposing the authors' fix; under 2% were implausible or
+  generic. A third named the right cause with a different remedy, so the scores
+  measure agreement with the authors more than whether a fix would work.
+- **Difficulty is well spread.** From the symptom alone, 47 tasks are solved by
+  no model and one by all nine. The protocol helps most in cloning and western
+  blot, and not at all in delivery.
 
 ## Setup
 
