@@ -200,7 +200,7 @@ row is unreliable.
 | One reference fix | 61 | 12.4% | 25.1% |
 | Two reference fixes | 95 | 21.9% | 32.6% |
 | Three reference fixes | 87 | 29.0% | 36.3% |
-| Four or more reference fixes | 57 | 21.9% | 37.0% |
+| Four or more reference fixes | 57 | 22.4% | 37.6% |
 
 - The symptom-solved flag, set with a different model when the tasks were
   built, carries over: those tasks are about 26 points easier for these models.
