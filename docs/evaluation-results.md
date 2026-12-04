@@ -292,6 +292,15 @@ On Babel, under `~/projects/GenAI2026/generated/`:
 - `entry5k-ask-screen/`, `entry5k-ask-zero/`, `entry5k-ask-relaxed/`,
   `entry5k-ask-balanced/` — ask experiments, with `ask_diagnosis.json` labels
 
+To share or browse the results, `scripts/package_results.py` collects the
+above (without the reply caches) into one folder and a `.tar.gz`, together with
+the task records and the protocol text each model was given. Inside the
+package, `python view_results.py serve` opens a local page with the score
+tables, a task-by-model grid and, for each task, the reference fixes beside
+every model's answer and the judge's matches; `summary` and `task <id>` print
+the same in a terminal. The package contains reference answers, so it is for
+the team only.
+
 To reproduce: `scripts/run_eval.sh` for API models,
 `scripts/babel_local_eval.sbatch <hugging face repo>` for local ones, and
 `python -m bioloopbench.entrytasks.ask_diagnose` for the transcript labels. The
