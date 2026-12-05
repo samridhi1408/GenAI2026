@@ -36,40 +36,6 @@ sys.path.insert(0, str(REPO))
 
 EPISODE_FILES = ("summary.json", "cohort.json", "symptom_only.json", "full_protocol.json", "ask.json", "ask_diagnosis.json")
 
-README = """# BioLoopBench evaluation results (preliminary, unreviewed runs)
-
-Team only: this folder contains the reference answers and source protocol text.
-
-Start with `evaluation-results.md` (tables and analysis). To look at individual
-tasks and model answers:
-
-    python view_results.py serve      # then open http://127.0.0.1:8000
-    python view_results.py summary
-    python view_results.py task <task id> --model luna
-
-Python 3.9 or later, no packages needed.
-
-## Contents
-
-- `runs/main/<model>/` — the 300-task runs. `summary.json` has the scores;
-  `symptom_only.json` and `full_protocol.json` hold one record per task with the
-  model's reasoning, proposed fixes, the step it named and the judge's matches.
-- `runs/ask-*/<model>/` — the 100-task ask experiments (`ask.json` has the
-  questions and the gatekeeper's replies; `ask_diagnosis.json` labels the misses).
-- `tasks/<task id>.json` — the task: `opening` (what the model sees), `fixes`
-  (reference answers), `step_refs`, and `protocol_view` (the protocol text given
-  in the full-protocol and ask settings).
-- `analysis/` — `report.json` (breakdowns) and `error_labels.json` (a label for
-  each miss, assigned by a model and not checked by a person).
-- `logs/` — job logs.
-- `left_out.json` — runs that are in the package but not in the write-up
-  (dropped or incomplete). The viewer greys them out.
-
-A record looks like `{"episode": {...}, "score": {...}}`. `score.matches` lists,
-for each proposed fix in order, the reference fix the judge matched it to or
-`none`; `first_match_rank` is the position of the first match.
-"""
-
 
 def copy_models(src, dst):
     n = 0
@@ -135,7 +101,7 @@ def main(argv=None):
     shutil.copy2(REPO / "scripts" / "view_results.py", out / "view_results.py")
     if (REPO / "docs" / "evaluation-results.md").is_file():
         shutil.copy2(REPO / "docs" / "evaluation-results.md", out / "evaluation-results.md")
-    (out / "README.md").write_text(README)
+    shutil.copy2(REPO / "docs" / "evaluation-package.md", out / "README.md")
 
     archive = out.with_name(out.name + ".tar.gz")
     with tarfile.open(archive, "w:gz") as tar:

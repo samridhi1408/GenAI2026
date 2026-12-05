@@ -299,7 +299,8 @@ package, `python view_results.py serve` opens a local page with the score
 tables, a task-by-model grid and, for each task, the reference fixes beside
 every model's answer and the judge's matches; `summary` and `task <id>` print
 the same in a terminal. The package contains reference answers, so it is for
-the team only.
+the team only. `docs/evaluation-package.md` is the guide that ships as the
+package's README.
 
 To reproduce: `scripts/run_eval.sh` for API models,
 `scripts/babel_local_eval.sbatch <hugging face repo>` for local ones, and
