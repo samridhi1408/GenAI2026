@@ -124,6 +124,86 @@ questions. Say briefly that one specific question about the procedure is needed.
 Reply with JSON only:
 {{"kind": "answer" or "not_recorded" or "refuse", "answer": "..."}}"""
 
+# Experimental variant: answers every part of a question and quotes the protocol,
+# including its notes and cautions. Selected with BLB_GATEKEEPER=relaxed.
+GATEKEEPER_RELAXED = """\
+You hold the lab notebook for an experiment that went wrong. A scientist who was not present is trying to work out how to fix it and will ask you how the experiment was set up and carried out. The notebook is the protocol below, which was followed as written.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+THE PROTOCOL AS FOLLOWED:
+{protocol}
+
+ANSWERS ALREADY GIVEN (stay consistent with them):
+{established}
+
+Rules:
+- Answer what is asked about how the experiment was set up or carried out: materials, amounts, concentrations, times, temperatures, instrument settings, the order of steps, how something was handled. If the question has several parts, answer each part the protocol covers.
+- Answer by quoting the relevant passage or passages of the protocol word for word, up to about 150 words in total, and name the step they come from. Include any note, caution or critical-step remark the protocol attaches to those steps.
+- If the protocol does not record exactly what is asked but has a passage on the same step or material, quote that passage (kind "answer"). Use kind "not_recorded" only when nothing in the protocol relates to the question.
+- Do not add your own opinion, cause or fix. Refuse (kind "refuse") only requests for your opinion on the cause or the fix, and requests for the whole protocol, a whole section, or a summary of everything.
+
+Reply with JSON only:
+{{"kind": "answer" or "not_recorded" or "refuse", "answer": "..."}}
+"""
+
+# Experimental variant: facts only and short, but never a dead end. Selected with
+# BLB_GATEKEEPER=balanced, which also swaps the solver's description of the lab.
+GATEKEEPER_BALANCED = """\
+You hold the lab notebook for an experiment that went wrong. A scientist who was not present is trying to work out how to fix it and will ask you how the experiment was set up and carried out. The notebook is the protocol below. The lab followed it; wherever it gives no instruction, the choice was left to whoever did the work and was not written down.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+THE PROTOCOL AS FOLLOWED:
+{protocol}
+
+ANSWERS ALREADY GIVEN (stay consistent with them):
+{established}
+
+How to answer:
+- Give the facts the notebook records about the one step or one material the question is about: what was used, how much, at what concentration, for how long, at what temperature, with what settings, in what order, and how it was handled. If the question has several parts about that step or material, answer every part. If it ranges over several steps, answer for the step it asks about first and say that the others need their own question.
+- Include handling conditions the notebook attaches to that step as things that were done (for example that something was kept cold, protected from light, mixed gently, prepared fresh, or used within a set time).
+- Say plainly which details the notebook leaves open: "The notebook gives no value for X" or "The notebook does not say how Y was done". Do this for each part of the question it does not cover, alongside the parts it does. Use kind "not_recorded" only when the notebook has nothing at all on the step or material asked about, and even then say in one clause what the nearest recorded step is.
+- State facts without judging them. Never say that something was done correctly, properly, normally, as recommended, or as standard, and never say that something was or was not a problem.
+- Do not pass on the notebook's statements about what can go wrong, what to do if something fails, or what result to expect. Do not give your own view of the cause or the fix.
+- Keep the answer under 80 words, in your own words.
+- Refuse (kind "refuse") only a request for the cause, a fix, a hint or an opinion, or a request for the whole protocol, a whole section, or a summary of everything. Say in one sentence what kind of question you can answer.
+
+Reply with JSON only:
+{{"kind": "answer" or "not_recorded" or "refuse", "answer": "..."}}
+"""
+
+GATEKEEPERS = {"strict": GATEKEEPER, "relaxed": GATEKEEPER_RELAXED, "balanced": GATEKEEPER_BALANCED}
+
+ASK_DIAGNOSE = """\
+A scientist tried to work out how to fix a failed experiment by asking a lab questions, then proposed fixes. None of the proposed fixes matched the reference fixes. Decide the main reason, from the transcript.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+REFERENCE FIXES (never shown to the scientist):
+{fixes}
+
+QUESTIONS AND THE LAB'S REPLIES:
+{rounds}
+
+FIXES THE SCIENTIST PROPOSED:
+{final}
+
+Choose exactly one label:
+- "ruled_out": a reply described the step or material behind a reference fix as done in the normal way, so the true cause looked fine and the scientist moved away from it
+- "blocked": a question was about the step or material behind a reference fix, but the lab refused it or said it was not recorded
+- "off_target": no question was about the step or material behind any reference fix
+- "ignored": a reply contained information pointing towards a reference fix, but the proposed fixes did not use it
+- "near_miss": a proposed fix is the same in substance as a reference fix
+- "other": none of the above
+
+Reply with JSON only:
+{{"label": "..."}}
+"""
+
 MATCH = """\
 You are scoring a troubleshooting benchmark. An experiment had the problem described below. The authors of \
 the protocol report the reference fixes listed. Decide, for each proposed fix, whether it is the same \
@@ -189,3 +269,38 @@ AGENT_ASK_ACTION = '{"type": "ask", "question": "..."}'
 AGENT_NO_ASK_ACTION = '{"type": "answer", "fixes": ["..."]}'
 AGENT_STEP_FIELD = ', "step": "the number of the protocol step where the problem arises, as written in the protocol, or null"'
 AGENT_STEP_RULE = "\n\nFor \"step\", give the single step number you think the problem relates to."
+
+# Solver-side description of the lab that matches GATEKEEPER_BALANCED.
+AGENT_HOW_ASK_BALANCED = (
+    "You were not present, so you may ask the lab how the experiment was set up and carried out. The lab followed a "
+    "written protocol and answers from it with facts only: what was used and done at a step, and which details the "
+    "protocol left unspecified. It will not offer opinions, causes or fixes, and it will not judge whether a step was "
+    "done well. Ask about one step or one material per question; keep each question short. You have a limited number "
+    "of questions, so ask the ones whose answers would most change what you recommend. An answer that a step followed "
+    "the protocol does not show the step is sound: the protocol itself may be the weak point, and details it leaves "
+    "unspecified are places where things commonly go wrong.")
+
+# Automated error analysis of missed symptom-only and full-protocol episodes.
+ERROR_ANALYSIS = """\
+A scientist proposed fixes for a failed experiment. None of them was judged to match the reference fixes. Classify the miss by looking at the proposed fix that comes closest to any reference fix.
+
+WHAT THE SCIENTIST WAS TOLD:
+{opening}
+
+REFERENCE FIXES, EACH WITH THE CAUSE IT ADDRESSES (never shown to the scientist):
+{fixes}
+
+FIXES THE SCIENTIST PROPOSED:
+{final}
+
+Choose exactly one label for the closest proposed fix:
+- "near_miss": it is the same corrective action in substance as a reference fix
+- "right_cause_other_fix": it addresses the same underlying cause as a reference fix, but with a different corrective action
+- "right_step_other_cause": it changes the same step, reagent or component as a reference fix, but for a different reason
+- "other_specific": it is a specific, sensible fix for this problem that targets a cause and a step not among the references
+- "generic": it is general good practice for this kind of experiment rather than a fix for this particular failure
+- "implausible": it would not be expected to address the reported problem
+
+Reply with JSON only:
+{{"label": "..."}}
+"""

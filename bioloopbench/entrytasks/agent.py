@@ -12,10 +12,11 @@ Modes:
 from __future__ import annotations
 
 import json
+import os
 
 from ..taskgen.llm import LLMError, chat_json
 from . import prompts
-from .env import _EpisodeEnvironment
+from .env import _EpisodeEnvironment, gatekeeper_style
 
 MODES = ("ask", "full_protocol", "symptom_only")
 MAX_FIXES = 3
@@ -24,8 +25,11 @@ MAX_FIX_WORDS = 60
 
 def _system(mode):
     step = mode == "full_protocol"
+    how = prompts.AGENT_HOW[mode]
+    if mode == "ask" and gatekeeper_style() == "balanced":
+        how = prompts.AGENT_HOW_ASK_BALANCED
     return prompts.AGENT_SYSTEM.format(
-        how=prompts.AGENT_HOW[mode],
+        how=how,
         action=prompts.AGENT_ASK_ACTION if mode == "ask" else prompts.AGENT_NO_ASK_ACTION,
         step_field=prompts.AGENT_STEP_FIELD if step else "",
         step_rule=prompts.AGENT_STEP_RULE if step else "")
@@ -46,6 +50,13 @@ def _check_turn(r, can_ask):
             for i, f in enumerate(fixes, 1) if len(f.split()) > MAX_FIX_WORDS]
 
 
+def ask_budget(task):
+    """The task's question budget, or BLB_ASK_BUDGET when set. A budget of 0
+    gives the ask prompt with no questions: a control for the prompt itself."""
+    override = os.environ.get("BLB_ASK_BUDGET")
+    return task["budget"] if override in (None, "") else int(override)
+
+
 def run_episode(task, protocol, agent_model, gatekeeper_model, **kwargs):
     """Offline entry point. Provider-backed benchmark episodes require managed execution."""
     if not agent_model.startswith("mock:") or (kwargs.get("mode", "ask") == "ask"
@@ -58,7 +69,7 @@ def _run_episode(task, protocol, agent_model, gatekeeper_model, *, mode="ask", s
                 ask_json=chat_json, episode_record=None):
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    budget = task["budget"] if mode == "ask" else 0
+    budget = ask_budget(task) if mode == "ask" else 0
     env = _EpisodeEnvironment(task, protocol, gatekeeper_model, facts_dir=facts_dir, budget=budget, ask_json=ask_json)
     first = "YOUR COLLEAGUE'S REPORT:\n" + env.opening()
     if mode == "full_protocol":
